@@ -355,6 +355,7 @@ export interface CertificationRecord {
   reward: string | null;
   sort_order: number;
   active: boolean;
+  official_url: string | null;
 }
 
 export interface UserCertification {

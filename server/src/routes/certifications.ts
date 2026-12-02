@@ -4,6 +4,16 @@ import { requireRole } from '../auth.js';
 
 export const certificationsRouter = Router();
 
+/** official_url は http(s) のみ許可する(javascript: 等の危険なスキームを弾く) */
+function isSafeHttpUrl(url: unknown): url is string {
+  if (typeof url !== 'string' || url === '') return false;
+  try {
+    return ['http:', 'https:'].includes(new URL(url).protocol);
+  } catch {
+    return false;
+  }
+}
+
 /** リーダーの所属チーム（主チーム or 追加所属）に属するprofile.idの集合 */
 function teamMemberIdsSubquery(paramIndex: number): string {
   return `(
@@ -19,21 +29,32 @@ certificationsRouter.get('/certifications', async (_req, res) => {
 });
 
 certificationsRouter.post('/certifications', requireRole('board'), async (req, res) => {
-  const { name, description, level, category, reward, sort_order, active } = req.body;
+  const { name, description, level, category, reward, sort_order, active, official_url } = req.body;
+  if (official_url != null && official_url !== '' && !isSafeHttpUrl(official_url)) {
+    res.status(400).json({ error: 'official_url must be a valid http(s) URL' });
+    return;
+  }
   const { rows } = await pool.query(
-    `INSERT INTO certifications (name, description, level, category, reward, sort_order, active)
-     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-    [name, description ?? '', level, category, reward ?? null, sort_order ?? 0, active ?? true],
+    `INSERT INTO certifications (name, description, level, category, reward, sort_order, active, official_url)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+    [name, description ?? '', level, category, reward ?? null, sort_order ?? 0, active ?? true, official_url || null],
   );
   res.status(201).json(rows[0]);
 });
 
 certificationsRouter.patch('/certifications/:id', requireRole('board'), async (req, res) => {
-  const allowed = ['name', 'description', 'level', 'category', 'reward', 'sort_order', 'active', 'aliases'];
+  const allowed = ['name', 'description', 'level', 'category', 'reward', 'sort_order', 'active', 'aliases', 'official_url'];
   const fields = Object.keys(req.body).filter(k => allowed.includes(k));
   if (fields.length === 0) {
     res.status(204).end();
     return;
+  }
+  if (fields.includes('official_url')) {
+    const url = req.body.official_url;
+    if (url != null && url !== '' && !isSafeHttpUrl(url)) {
+      res.status(400).json({ error: 'official_url must be a valid http(s) URL' });
+      return;
+    }
   }
   const setClause = fields.map((f, i) => `${f} = $${i + 2}`).join(', ');
   const values = fields.map(f => req.body[f]);

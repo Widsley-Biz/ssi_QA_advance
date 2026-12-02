@@ -1068,6 +1068,7 @@ function CertificationManagement() {
   const [isNew, setIsNew] = useState(false);
   const [formName, setFormName] = useState('');
   const [formDesc, setFormDesc] = useState('');
+  const [formUrl, setFormUrl] = useState('');
   const [formLevel, setFormLevel] = useState('entry');
   const [formCategory, setFormCategory] = useState('国家資格');
   const [formReward, setFormReward] = useState('');
@@ -1094,6 +1095,7 @@ function CertificationManagement() {
     setEditingCert(null);
     setFormName('');
     setFormDesc('');
+    setFormUrl('');
     setFormLevel('entry');
     setFormCategory('国家資格');
     setFormReward('');
@@ -1106,6 +1108,7 @@ function CertificationManagement() {
     setEditingCert(cert);
     setFormName(cert.name);
     setFormDesc(cert.description);
+    setFormUrl(cert.official_url ?? '');
     setFormLevel(cert.level);
     setFormCategory(cert.category);
     setFormReward(cert.reward ?? '');
@@ -1115,13 +1118,20 @@ function CertificationManagement() {
 
   const handleSave = async () => {
     if (!formName.trim()) { setFeedback('資格名を入力してください'); return; }
+    const trimmedUrl = formUrl.trim();
+    if (trimmedUrl && !/^https?:\/\//.test(trimmedUrl)) {
+      setFeedback('公式リンクはhttp://またはhttps://で始まるURLを入力してください');
+      return;
+    }
     setSaving(true);
     try {
       const rewardValue = formNoReward ? null : (formReward || null);
+      const urlValue = trimmedUrl || null;
       if (isNew) {
         await createCertification({
           name: formName.trim(),
           description: formDesc,
+          official_url: urlValue,
           level: formLevel,
           category: formCategory,
           reward: rewardValue,
@@ -1132,6 +1142,7 @@ function CertificationManagement() {
         await updateCertification(editingCert.id, {
           name: formName.trim(),
           description: formDesc,
+          official_url: urlValue,
           level: formLevel,
           category: formCategory,
           reward: rewardValue,
@@ -1204,6 +1215,10 @@ function CertificationManagement() {
             <div>
               <label style={{ fontSize: 12, fontWeight: 600, color: '#666' }}>説明</label>
               <textarea value={formDesc} onChange={e => setFormDesc(e.target.value)} style={{ ...inputStyle, minHeight: 80, resize: 'vertical' }} placeholder="資格の説明（任意）" />
+            </div>
+            <div>
+              <label style={{ fontSize: 12, fontWeight: 600, color: '#666' }}>公式リンク</label>
+              <input value={formUrl} onChange={e => setFormUrl(e.target.value)} style={inputStyle} placeholder="https://（任意）" />
             </div>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               <div style={{ flex: '1 1 150px' }}>
