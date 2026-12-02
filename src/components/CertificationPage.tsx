@@ -13,6 +13,16 @@ const CYAN = '#3DB7E4';
 const SEA_GREEN = '#50DAB0';
 const MAGENTA = '#E21776';
 
+/** official_url は管理画面からboardが自由入力できるため、表示前にhttp(s)のみ許可する */
+function isSafeHttpUrl(url: string | null | undefined): url is string {
+  if (!url) return false;
+  try {
+    return ['http:', 'https:'].includes(new URL(url).protocol);
+  } catch {
+    return false;
+  }
+}
+
 const levelColors: Record<string, string> = {
   'Academia': '#6B7280',
   'Entry': CYAN,
@@ -269,6 +279,21 @@ export default function CertificationPage() {
             <p style={{ fontSize: 14, color: modalCert.description ? '#555' : '#aaa', lineHeight: 1.7, marginBottom: 16, fontStyle: modalCert.description ? 'normal' : 'italic' }}>
               {modalCert.description || '説明はまだ登録されていません'}
             </p>
+
+            {isSafeHttpUrl(modalCert.official_url) && (
+              <a
+                href={modalCert.official_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 4,
+                  fontSize: 13, fontWeight: 700, color: CYAN,
+                  marginBottom: 16, textDecoration: 'none',
+                }}
+              >
+                公式サイトで詳細を見る ↗
+              </a>
+            )}
 
             {/* Status selection buttons */}
             {(() => {
