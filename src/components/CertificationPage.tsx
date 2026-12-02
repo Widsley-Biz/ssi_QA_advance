@@ -77,8 +77,12 @@ export default function CertificationPage() {
     loadData();
   }, [loadData]);
 
+  const getUserCert = (certId: number): UserCertification | undefined => {
+    return userCerts.find(uc => uc.certification_id === certId);
+  };
+
   const getUserCertStatus = (certId: number): string | undefined => {
-    return userCerts.find(uc => uc.certification_id === certId)?.status;
+    return getUserCert(certId)?.status;
   };
 
   const handleSetStatus = async (certId: number, status: string) => {
@@ -295,8 +299,32 @@ export default function CertificationPage() {
               </a>
             )}
 
-            {/* Status selection buttons */}
+            {/* Status selection buttons(MF経費連携で確定済みの場合は読み取り専用) */}
             {(() => {
+              const userCert = getUserCert(modalCert.id);
+              if (userCert?.confirmed_by) {
+                return (
+                  <div style={{
+                    padding: '12px 14px', borderRadius: 8, background: '#ecfdf5',
+                    border: '1px solid #bbf7d0',
+                  }}>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: '#16a34a', marginBottom: 2 }}>
+                      ✓ 取得済み(MF経費の承認で確定済み)
+                    </div>
+                    <div style={{ fontSize: 12, color: '#666' }}>
+                      この記録はMF経費の承認実績に基づいて自動反映されたため、ご自身での変更はできません。
+                      {isSafeHttpUrl(userCert.mf_application_url) && (
+                        <>
+                          {' '}
+                          <a href={userCert.mf_application_url} target="_blank" rel="noopener noreferrer" style={{ color: CYAN }}>
+                            MF経費の申請を見る ↗
+                          </a>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              }
               const currentStatus = getUserCertStatus(modalCert.id);
               const buttons: { label: string; status: string; color: string }[] = [
                 { label: '気になる', status: 'interested', color: MAGENTA },

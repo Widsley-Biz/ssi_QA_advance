@@ -356,6 +356,7 @@ export interface CertificationRecord {
   sort_order: number;
   active: boolean;
   official_url: string | null;
+  aliases: string[];
 }
 
 export interface UserCertification {
@@ -364,6 +365,21 @@ export interface UserCertification {
   certification_id: number;
   status: 'interested' | 'studying' | 'acquired';
   updated_at: string;
+  acquired_at: string | null;
+  /** MF経費連携の自動反映('system:mf-expense') or 管理者確定済み(boardのprofile.id)。本人のセルフ申告のみnull */
+  confirmed_by: string | null;
+  mf_application_url: string | null;
+}
+
+export interface MfExpenseIntakeLogEntry {
+  id: number;
+  received_at: string;
+  raw_subject: string;
+  parsed: { applicantNameGuess: string | null; certificationNameGuess: string | null } | null;
+  matched_user_id: string | null;
+  matched_certification_id: number | null;
+  action_taken: 'acquired_set' | 'needs_review' | 'ignored';
+  mf_application_url: string | null;
 }
 
 export async function fetchCertifications(): Promise<CertificationRecord[]> {
@@ -398,9 +414,29 @@ export async function removeUserCertification(_userId: string, certId: number): 
   throw new Error('Certification operations require the API backend');
 }
 
+// ── MF経費連携ログ(board限定) ──
+
+export async function fetchMfExpenseIntakeLog(): Promise<MfExpenseIntakeLogEntry[]> {
+  if (isApiMode()) return api<MfExpenseIntakeLogEntry[]>('/mf-expense-intake-log');
+  return [];
+}
+
+export async function adminSetUserCertificationAcquired(payload: {
+  user_id: string;
+  certification_id: number;
+  acquired_at?: string;
+  mf_application_url?: string | null;
+}): Promise<void> {
+  if (isApiMode()) {
+    await api('/admin/user_certifications', { method: 'PUT', body: JSON.stringify(payload) });
+    return;
+  }
+  throw new Error('Admin operations require the API backend');
+}
+
 // ── Admin CRUD for certifications ──
 
-export async function createCertification(cert: Omit<CertificationRecord, 'id' | 'active'> & { active?: boolean }): Promise<CertificationRecord> {
+export async function createCertification(cert: Omit<CertificationRecord, 'id' | 'active' | 'aliases'> & { active?: boolean }): Promise<CertificationRecord> {
   if (isApiMode()) {
     return api<CertificationRecord>('/certifications', { method: 'POST', body: JSON.stringify(cert) });
   }
