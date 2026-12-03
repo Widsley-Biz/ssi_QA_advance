@@ -8,7 +8,7 @@ import {
   type MfGeneralReport,
 } from '../lib/mfExpenseApiClient.js';
 import { matchApplicant, matchCertification } from '../lib/mfExpenseMatcher.js';
-import { notifySlackNeedsReview } from '../lib/slackNotify.js';
+import { notifySlackNeedsReview, notifySlackAutoReflected } from '../lib/slackNotify.js';
 import type { ProfileForMatch, CertificationForMatch } from '../lib/mfExpenseClassifier.js';
 import { setCertificationAcquired } from './certifications.js';
 
@@ -165,9 +165,13 @@ mfExpensePollRouter.post('/integrations/mf-expense-poll', async (req, res) => {
         client.release();
       }
 
-      if (outcome === 'needs_review' && logId) {
+      if (logId) {
         try {
-          await notifySlackNeedsReview(logId, report.title, applicantName, certNameInput, reviewReason);
+          if (outcome === 'needs_review') {
+            await notifySlackNeedsReview(logId, report.title, applicantName, certNameInput, reviewReason);
+          } else if (applicantName && certNameInput) {
+            await notifySlackAutoReflected(applicantName, certNameInput, acquiredAt);
+          }
         } catch (err) {
           // Slack通知の失敗で本処理(ログ記録・反映)まで失敗扱いにしない
           console.error('Slack notify failed (non-fatal):', err);
