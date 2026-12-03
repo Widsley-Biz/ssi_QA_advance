@@ -63,7 +63,7 @@ mfExpensePollRouter.post('/integrations/mf-expense-poll', async (req, res) => {
       fetchApprovedCertificationReports(accessToken),
       fetchOfficeMemberNameMap(accessToken),
       pool.query<ProfileForMatch>("SELECT id, display_name FROM profiles WHERE role != 'retired'"),
-      pool.query<CertificationForMatch>('SELECT id, name, aliases FROM certifications'),
+      pool.query<CertificationForMatch>('SELECT id, name, aliases FROM certifications WHERE active'),
     ]);
 
     let acquiredSet = 0;
