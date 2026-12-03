@@ -375,9 +375,17 @@ export interface MfExpenseIntakeLogEntry {
   id: number;
   received_at: string;
   raw_subject: string;
-  parsed: { applicantNameGuess: string | null; certificationNameGuess: string | null } | null;
+  parsed: {
+    applicantNameGuess: string | null;
+    certificationNameGuess: string | null;
+    submittedAt?: string | null;
+    acquiredAt?: string | null;
+    reviewReason?: string | null;
+  } | null;
   matched_user_id: string | null;
   matched_certification_id: number | null;
+  matched_user_name: string | null;
+  matched_certification_name: string | null;
   action_taken: 'acquired_set' | 'needs_review' | 'ignored';
   mf_application_url: string | null;
 }
