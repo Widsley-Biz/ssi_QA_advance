@@ -378,6 +378,8 @@ export interface MfExpenseIntakeLogEntry {
   parsed: { applicantNameGuess: string | null; certificationNameGuess: string | null } | null;
   matched_user_id: string | null;
   matched_certification_id: number | null;
+  matched_user_name: string | null;
+  matched_certification_name: string | null;
   action_taken: 'acquired_set' | 'needs_review' | 'ignored';
   mf_application_url: string | null;
 }

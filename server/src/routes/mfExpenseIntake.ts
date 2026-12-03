@@ -100,7 +100,13 @@ mfExpenseIntakeRouter.post('/integrations/mf-expense-intake', async (req, res) =
 
     if (classification.outcome === 'needs_review') {
       try {
-        await notifySlackNeedsReview(logId, subject, classification.applicantNameGuess, classification.certificationNameGuess);
+        await notifySlackNeedsReview(
+          logId,
+          subject,
+          classification.applicantNameGuess,
+          classification.certificationNameGuess,
+          '解析ロジック未実装のため常に要確認(旧Zapier方式・現在未使用)',
+        );
       } catch (err) {
         // Slack通知の失敗で本処理(ログ記録)まで失敗扱いにしない
         console.error('Slack notify failed (non-fatal):', err);

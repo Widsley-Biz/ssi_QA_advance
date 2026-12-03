@@ -71,60 +71,103 @@ mfExpensePollRouter.post('/integrations/mf-expense-poll', async (req, res) => {
     let duplicate = 0;
 
     for (const report of reports) {
-      // source_message_idを「MF経費の申請id」の重複排除キーとして流用する(マイグレーション不要)。
-      const inserted = await pool.query<{ id: number }>(
-        `INSERT INTO mf_expense_intake_log
-           (received_at, source_message_id, raw_subject, action_taken)
-         VALUES (COALESCE($1::timestamptz, now()), $2, $3, 'needs_review')
-         ON CONFLICT (source_message_id) WHERE source_message_id IS NOT NULL DO NOTHING
-         RETURNING id`,
-        [report.approved_at, report.id, report.title],
-      );
-      if (inserted.rows.length === 0) {
-        duplicate++;
-        continue;
-      }
-      const logId = inserted.rows[0].id;
-
       const applicantName = memberNames.get(report.office_member_id) ?? null;
-      const certNameGuess = getFormValue(report, '受験した資格名');
+      const certNameInput = getFormValue(report, '受験した資格名');
       const acquiredAt = parseAcquiredAt(getFormValue(report, '合格日'));
       const mfApplicationUrl = `https://expense.moneyforward.com/approving_general_reports/${report.id}?toi=${officeId}`;
 
-      const matchedUserId = applicantName ? matchApplicant(applicantName, profiles) : null;
-      const matchedCertificationId = certNameGuess ? matchCertification(certNameGuess, certifications) : null;
+      // 申請者・資格名ともMF経費の構造化データ(本人の実名欄・専用フォーム項目)から
+      // そのまま取っているので「推定」ではない。不確実なのは「それがSkillCheckの
+      // どのメンバー/資格に対応するか」の突合だけ。
+      const applicantMatch = applicantName ? matchApplicant(applicantName, profiles) : { id: null, ambiguous: false };
+      const certMatch = certNameInput
+        ? matchCertification(certNameInput, certifications)
+        : { id: null, ambiguous: false };
 
       let outcome: 'acquired_set' | 'needs_review' = 'needs_review';
-      if (matchedUserId && matchedCertificationId) {
-        await setCertificationAcquired(matchedUserId, matchedCertificationId, {
-          confirmedBy: 'system:mf-expense',
-          acquiredAt,
-          mfApplicationUrl,
-        });
+      let reviewReason: string | null = null;
+      if (applicantMatch.id && certMatch.id) {
         outcome = 'acquired_set';
-        acquiredSet++;
       } else {
-        needsReview++;
+        const reasons: string[] = [];
+        if (!applicantMatch.id) {
+          reasons.push(
+            applicantMatch.ambiguous
+              ? '申請者名が複数のメンバーと一致し特定できませんでした'
+              : '申請者をSkillCheckのメンバーと一意に特定できませんでした',
+          );
+        }
+        if (!certMatch.id) {
+          reasons.push(
+            certMatch.ambiguous
+              ? '入力された資格名が複数の資格候補と一致しました'
+              : `入力された資格名「${certNameInput ?? '(未入力)'}」が資格一覧と一致しませんでした`,
+          );
+        }
+        reviewReason = reasons.join(' / ');
       }
 
-      await pool.query(
-        `UPDATE mf_expense_intake_log
-         SET parsed = $2, matched_user_id = $3, matched_certification_id = $4,
-             action_taken = $5, mf_application_url = $6
-         WHERE id = $1`,
-        [
-          logId,
-          JSON.stringify({ applicantNameGuess: applicantName, certificationNameGuess: certNameGuess }),
-          matchedUserId,
-          matchedCertificationId,
-          outcome,
-          mfApplicationUrl,
-        ],
-      );
+      const parsed = {
+        applicantNameGuess: applicantName,
+        certificationNameGuess: certNameInput,
+        submittedAt: report.submitted_at,
+        acquiredAt,
+        reviewReason,
+      };
 
-      if (outcome === 'needs_review') {
+      // 突合結果を確定させてから1トランザクションでログ記録+反映を行う
+      // (ログだけ記録されて反映が失敗する/その逆、を防ぐ)。
+      const client = await pool.connect();
+      let logId: number | null = null;
+      try {
+        await client.query('BEGIN');
+        const inserted = await client.query<{ id: number }>(
+          `INSERT INTO mf_expense_intake_log
+             (received_at, source_message_id, raw_subject, parsed, matched_user_id,
+              matched_certification_id, action_taken, mf_application_url)
+           VALUES (COALESCE($1::timestamptz, now()), $2, $3, $4, $5, $6, $7, $8)
+           ON CONFLICT (source_message_id) WHERE source_message_id IS NOT NULL DO NOTHING
+           RETURNING id`,
+          [
+            report.approved_at,
+            report.id,
+            report.title,
+            JSON.stringify(parsed),
+            applicantMatch.id,
+            certMatch.id,
+            outcome,
+            mfApplicationUrl,
+          ],
+        );
+        if (inserted.rows.length === 0) {
+          await client.query('ROLLBACK');
+          duplicate++;
+          continue;
+        }
+        logId = inserted.rows[0].id;
+
+        if (outcome === 'acquired_set' && applicantMatch.id && certMatch.id) {
+          await setCertificationAcquired(
+            applicantMatch.id,
+            certMatch.id,
+            { confirmedBy: 'system:mf-expense', acquiredAt, mfApplicationUrl },
+            client,
+          );
+          acquiredSet++;
+        } else {
+          needsReview++;
+        }
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+
+      if (outcome === 'needs_review' && logId) {
         try {
-          await notifySlackNeedsReview(logId, report.title, applicantName, certNameGuess);
+          await notifySlackNeedsReview(logId, report.title, applicantName, certNameInput, reviewReason);
         } catch (err) {
           // Slack通知の失敗で本処理(ログ記録・反映)まで失敗扱いにしない
           console.error('Slack notify failed (non-fatal):', err);

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import type { Pool, PoolClient } from 'pg';
 import { pool } from '../db.js';
 import { requireRole } from '../auth.js';
 
@@ -150,8 +151,9 @@ export async function setCertificationAcquired(
   userId: string,
   certificationId: number,
   opts: { confirmedBy: string; acquiredAt?: string | null; mfApplicationUrl?: string | null },
+  db: Pool | PoolClient = pool,
 ): Promise<void> {
-  await pool.query(
+  await db.query(
     `INSERT INTO user_certifications
        (user_id, certification_id, status, acquired_at, confirmed_by, mf_application_url, updated_at)
      VALUES ($1, $2, 'acquired', COALESCE($3::date, CURRENT_DATE), $4, $5, now())
@@ -186,6 +188,20 @@ certificationsRouter.put('/admin/user_certifications', requireRole('board'), asy
   });
   // 「MF経費連携ログ」から手動反映した場合は、該当ログ行も要確認のままにせず確定済みにする
   if (log_id) {
+    const { rows } = await pool.query<{ parsed: { certificationNameGuess?: string | null } | null }>(
+      'SELECT parsed FROM mf_expense_intake_log WHERE id = $1',
+      [log_id],
+    );
+    const typedName = rows[0]?.parsed?.certificationNameGuess?.trim();
+    if (typedName) {
+      // 次回以降は正規表記ゆれとして自動突合できるよう、手入力された資格名をaliasesに学習させる
+      await pool.query(
+        `UPDATE certifications
+         SET aliases = array_append(aliases, $2)
+         WHERE id = $1 AND name != $2 AND NOT ($2 = ANY(aliases))`,
+        [certification_id, typedName],
+      );
+    }
     await pool.query(
       `UPDATE mf_expense_intake_log
        SET action_taken = 'acquired_set', matched_user_id = $2, matched_certification_id = $3
@@ -199,10 +215,13 @@ certificationsRouter.put('/admin/user_certifications', requireRole('board'), asy
 // board限定: MF経費連携ログの一覧(新しい順)
 certificationsRouter.get('/mf-expense-intake-log', requireRole('board'), async (_req, res) => {
   const { rows } = await pool.query(
-    `SELECT id, received_at, raw_subject, parsed, matched_user_id, matched_certification_id,
-            action_taken, mf_application_url
-     FROM mf_expense_intake_log
-     ORDER BY received_at DESC
+    `SELECT l.id, l.received_at, l.raw_subject, l.parsed, l.matched_user_id, l.matched_certification_id,
+            l.action_taken, l.mf_application_url,
+            p.display_name AS matched_user_name, c.name AS matched_certification_name
+     FROM mf_expense_intake_log l
+     LEFT JOIN profiles p ON p.id = l.matched_user_id
+     LEFT JOIN certifications c ON c.id = l.matched_certification_id
+     ORDER BY l.received_at DESC
      LIMIT 200`,
   );
   res.json(rows);
