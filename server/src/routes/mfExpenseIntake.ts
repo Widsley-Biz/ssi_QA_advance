@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { pool } from '../db.js';
 import { classifyMfExpenseMail, type ProfileForMatch, type CertificationForMatch } from '../lib/mfExpenseClassifier.js';
+import { notifySlackNeedsReview } from '../lib/slackNotify.js';
 import { setCertificationAcquired } from './certifications.js';
 
 export const mfExpenseIntakeRouter = Router();
@@ -112,33 +113,3 @@ mfExpenseIntakeRouter.post('/integrations/mf-expense-intake', async (req, res) =
     res.status(500).json({ error: 'internal error' });
   }
 });
-
-async function notifySlackNeedsReview(
-  logId: number,
-  subject: string,
-  applicantNameGuess: string | null,
-  certificationNameGuess: string | null,
-): Promise<void> {
-  const webhookUrl = process.env.SLACK_DX_WEBHOOK_URL;
-  if (!webhookUrl) {
-    console.warn('SLACK_DX_WEBHOOK_URL not set; skipping Slack notification');
-    return;
-  }
-  const adminLogUrl = `https://skillcheck.widsley.site/admin/certs?intake=${logId}`;
-  const text = [
-    ':mag: MF経費連携: 要確認の申請があります',
-    `件名: ${subject || '(件名なし)'}`,
-    `申請者(推定): ${applicantNameGuess ?? '不明'}`,
-    `資格(推定): ${certificationNameGuess ?? '不明'}`,
-    `管理画面で確認: ${adminLogUrl}`,
-  ].join('\n');
-
-  const response = await fetch(webhookUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text }),
-  });
-  if (!response.ok) {
-    throw new Error(`Slack webhook returned ${response.status}`);
-  }
-}

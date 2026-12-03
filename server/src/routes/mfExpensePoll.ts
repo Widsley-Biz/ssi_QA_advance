@@ -1,0 +1,140 @@
+import crypto from 'node:crypto';
+import { Router } from 'express';
+import { pool } from '../db.js';
+import {
+  refreshAccessToken,
+  fetchApprovedCertificationReports,
+  fetchOfficeMemberNameMap,
+  type MfGeneralReport,
+} from '../lib/mfExpenseApiClient.js';
+import { matchApplicant, matchCertification } from '../lib/mfExpenseMatcher.js';
+import { notifySlackNeedsReview } from '../lib/slackNotify.js';
+import type { ProfileForMatch, CertificationForMatch } from '../lib/mfExpenseClassifier.js';
+import { setCertificationAcquired } from './certifications.js';
+
+/**
+ * Cloud Schedulerから定期的に叩かれ、MF経費APIに「資格受験料申請フォームの
+ * 承認済み申請」を取りに行って、SkillCheck側へ自動反映する。
+ * Firebase IDトークンを持たない外部(Cloud Scheduler)からの呼び出しのため、
+ * server/src/index.ts で /health と同様に requireAuth より前にマウントし、
+ * 共有シークレット(mf-expense-intakeと同じ MF_INTAKE_SECRET)だけで認証する。
+ */
+export const mfExpensePollRouter = Router();
+
+function timingSafeEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function getFormValue(report: MfGeneralReport, label: string): string | null {
+  const field = report.ex_report_form_inputs.find(f => f.label === label);
+  const value = field?.value?.trim();
+  return value ? value : null;
+}
+
+/** "2026/11/25" -> "2026-11-25"。想定外の形式ならnull(acquired_atは未設定のまま進める)。 */
+function parseAcquiredAt(value: string | null): string | null {
+  if (!value) return null;
+  const m = value.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/);
+  if (!m) return null;
+  return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+}
+
+mfExpensePollRouter.post('/integrations/mf-expense-poll', async (req, res) => {
+  const secret = process.env.MF_INTAKE_SECRET;
+  if (!secret) {
+    console.error('MF_INTAKE_SECRET is not set; rejecting mf-expense-poll requests');
+    res.status(500).json({ error: 'poll not configured' });
+    return;
+  }
+  const provided = req.headers['x-intake-secret'];
+  if (typeof provided !== 'string' || !timingSafeEqual(provided, secret)) {
+    res.status(403).json({ error: 'forbidden' });
+    return;
+  }
+
+  try {
+    const accessToken = await refreshAccessToken();
+    const officeId = process.env.MF_OFFICE_ID;
+
+    const [reports, memberNames, { rows: profiles }, { rows: certifications }] = await Promise.all([
+      fetchApprovedCertificationReports(accessToken),
+      fetchOfficeMemberNameMap(accessToken),
+      pool.query<ProfileForMatch>("SELECT id, display_name FROM profiles WHERE role != 'retired'"),
+      pool.query<CertificationForMatch>('SELECT id, name, aliases FROM certifications'),
+    ]);
+
+    let acquiredSet = 0;
+    let needsReview = 0;
+    let duplicate = 0;
+
+    for (const report of reports) {
+      // source_message_idを「MF経費の申請id」の重複排除キーとして流用する(マイグレーション不要)。
+      const inserted = await pool.query<{ id: number }>(
+        `INSERT INTO mf_expense_intake_log
+           (received_at, source_message_id, raw_subject, action_taken)
+         VALUES (COALESCE($1::timestamptz, now()), $2, $3, 'needs_review')
+         ON CONFLICT (source_message_id) WHERE source_message_id IS NOT NULL DO NOTHING
+         RETURNING id`,
+        [report.approved_at, report.id, report.title],
+      );
+      if (inserted.rows.length === 0) {
+        duplicate++;
+        continue;
+      }
+      const logId = inserted.rows[0].id;
+
+      const applicantName = memberNames.get(report.office_member_id) ?? null;
+      const certNameGuess = getFormValue(report, '受験した資格名');
+      const acquiredAt = parseAcquiredAt(getFormValue(report, '合格日'));
+      const mfApplicationUrl = `https://expense.moneyforward.com/approving_general_reports/${report.id}?toi=${officeId}`;
+
+      const matchedUserId = applicantName ? matchApplicant(applicantName, profiles) : null;
+      const matchedCertificationId = certNameGuess ? matchCertification(certNameGuess, certifications) : null;
+
+      let outcome: 'acquired_set' | 'needs_review' = 'needs_review';
+      if (matchedUserId && matchedCertificationId) {
+        await setCertificationAcquired(matchedUserId, matchedCertificationId, {
+          confirmedBy: 'system:mf-expense',
+          acquiredAt,
+          mfApplicationUrl,
+        });
+        outcome = 'acquired_set';
+        acquiredSet++;
+      } else {
+        needsReview++;
+      }
+
+      await pool.query(
+        `UPDATE mf_expense_intake_log
+         SET parsed = $2, matched_user_id = $3, matched_certification_id = $4,
+             action_taken = $5, mf_application_url = $6
+         WHERE id = $1`,
+        [
+          logId,
+          JSON.stringify({ applicantNameGuess: applicantName, certificationNameGuess: certNameGuess }),
+          matchedUserId,
+          matchedCertificationId,
+          outcome,
+          mfApplicationUrl,
+        ],
+      );
+
+      if (outcome === 'needs_review') {
+        try {
+          await notifySlackNeedsReview(logId, report.title, applicantName, certNameGuess);
+        } catch (err) {
+          // Slack通知の失敗で本処理(ログ記録・反映)まで失敗扱いにしない
+          console.error('Slack notify failed (non-fatal):', err);
+        }
+      }
+    }
+
+    res.status(200).json({ checked: reports.length, acquiredSet, needsReview, duplicate });
+  } catch (err) {
+    console.error('mf-expense-poll failed:', err);
+    res.status(500).json({ error: 'internal error' });
+  }
+});

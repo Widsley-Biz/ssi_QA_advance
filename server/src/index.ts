@@ -9,6 +9,7 @@ import { certificationsRouter } from './routes/certifications.js';
 import { examsRouter } from './routes/exams.js';
 import { dashboardRouter } from './routes/dashboard.js';
 import { mfExpenseIntakeRouter } from './routes/mfExpenseIntake.js';
+import { mfExpensePollRouter } from './routes/mfExpensePoll.js';
 
 const app = express();
 app.use(cors({ origin: (process.env.CORS_ORIGIN ?? '').split(',').filter(Boolean) }));
@@ -17,9 +18,13 @@ app.use(express.json());
 // 注: /healthz はGCP側で予約済みのパスでCloud Runまで到達しないため使わない
 app.get('/health', (_req, res) => res.status(200).send('ok'));
 
-// ZapierからのMF経費連携Webhook。Firebase IDトークンを持たないため、
-// requireAuthより前にマウントし、ルート内部で共有シークレットのみを検証する。
+// ZapierからのMF経費連携Webhook(現在未使用、プロンプト5/6の代わりにAPIポーリング方式へ移行済み)。
+// Firebase IDトークンを持たないため、requireAuthより前にマウントし、
+// ルート内部で共有シークレットのみを検証する。
 app.use(mfExpenseIntakeRouter);
+
+// Cloud SchedulerからのMF経費APIポーリング。同じく共有シークレットのみで認証する。
+app.use(mfExpensePollRouter);
 
 app.use(requireAuth);
 

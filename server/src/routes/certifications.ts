@@ -168,11 +168,12 @@ export async function setCertificationAcquired(
 // board限定: MF経費連携で「要確認」になった申請を、管理者が手動で確定する
 certificationsRouter.put('/admin/user_certifications', requireRole('board'), async (req, res) => {
   const p = req.profile!;
-  const { user_id, certification_id, acquired_at, mf_application_url } = req.body as {
+  const { user_id, certification_id, acquired_at, mf_application_url, log_id } = req.body as {
     user_id?: string;
     certification_id?: number;
     acquired_at?: string;
     mf_application_url?: string;
+    log_id?: number;
   };
   if (!user_id || !certification_id) {
     res.status(400).json({ error: 'user_id and certification_id are required' });
@@ -183,6 +184,15 @@ certificationsRouter.put('/admin/user_certifications', requireRole('board'), asy
     acquiredAt: acquired_at ?? null,
     mfApplicationUrl: mf_application_url ?? null,
   });
+  // 「MF経費連携ログ」から手動反映した場合は、該当ログ行も要確認のままにせず確定済みにする
+  if (log_id) {
+    await pool.query(
+      `UPDATE mf_expense_intake_log
+       SET action_taken = 'acquired_set', matched_user_id = $2, matched_certification_id = $3
+       WHERE id = $1`,
+      [log_id, user_id, certification_id],
+    );
+  }
   res.status(204).end();
 });
 
