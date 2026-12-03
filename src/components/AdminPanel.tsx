@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Routes, Route, Link, useLocation, Navigate } from 'react-router-dom';
+import { Routes, Route, Link, useLocation, useSearchParams, Navigate } from 'react-router-dom';
 import type { Profile, Team, Course, Level, Skill, RoleType } from '../types';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -20,11 +20,13 @@ import {
   createCertification,
   updateCertification,
   deleteCertification,
+  fetchMfExpenseIntakeLog,
+  adminSetUserCertificationAcquired,
   isInTeam,
   addProfileTeam,
   removeProfileTeam,
 } from '../lib/data';
-import type { Invitation, CertificationRecord } from '../lib/data';
+import type { Invitation, CertificationRecord, MfExpenseIntakeLogEntry } from '../lib/data';
 import AdminExamReport from './AdminExamReport';
 import AdminExamSchedule from './AdminExamSchedule';
 
@@ -1069,6 +1071,7 @@ function CertificationManagement() {
   const [formName, setFormName] = useState('');
   const [formDesc, setFormDesc] = useState('');
   const [formUrl, setFormUrl] = useState('');
+  const [formAliases, setFormAliases] = useState('');
   const [formLevel, setFormLevel] = useState('entry');
   const [formCategory, setFormCategory] = useState('国家資格');
   const [formReward, setFormReward] = useState('');
@@ -1096,6 +1099,7 @@ function CertificationManagement() {
     setFormName('');
     setFormDesc('');
     setFormUrl('');
+    setFormAliases('');
     setFormLevel('entry');
     setFormCategory('国家資格');
     setFormReward('');
@@ -1109,6 +1113,7 @@ function CertificationManagement() {
     setFormName(cert.name);
     setFormDesc(cert.description);
     setFormUrl(cert.official_url ?? '');
+    setFormAliases((cert.aliases ?? []).join(', '));
     setFormLevel(cert.level);
     setFormCategory(cert.category);
     setFormReward(cert.reward ?? '');
@@ -1139,10 +1144,12 @@ function CertificationManagement() {
         });
         setFeedback('追加しました');
       } else if (editingCert) {
+        const aliases = formAliases.split(',').map(a => a.trim()).filter(Boolean);
         await updateCertification(editingCert.id, {
           name: formName.trim(),
           description: formDesc,
           official_url: urlValue,
+          aliases,
           level: formLevel,
           category: formCategory,
           reward: rewardValue,
@@ -1220,6 +1227,20 @@ function CertificationManagement() {
               <label style={{ fontSize: 12, fontWeight: 600, color: '#666' }}>公式リンク</label>
               <input value={formUrl} onChange={e => setFormUrl(e.target.value)} style={inputStyle} placeholder="https://（任意）" />
             </div>
+            {!isNew && (
+              <div>
+                <label style={{ fontSize: 12, fontWeight: 600, color: '#666' }}>別名・表記ゆれ(カンマ区切り)</label>
+                <input
+                  value={formAliases}
+                  onChange={e => setFormAliases(e.target.value)}
+                  style={inputStyle}
+                  placeholder="例: JSTQB FL, JSTQB Foundation Level"
+                />
+                <p style={{ fontSize: 11, color: '#999', margin: '4px 0 0' }}>
+                  MF経費連携メールの表記ゆれ突合に使用します(新規作成時は保存後に編集してください)。
+                </p>
+              </div>
+            )}
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               <div style={{ flex: '1 1 150px' }}>
                 <label style={{ fontSize: 12, fontWeight: 600, color: '#666' }}>レベル</label>
@@ -1305,6 +1326,171 @@ function CertificationManagement() {
           </div>
         </div>
       ))}
+
+      <MfExpenseIntakeLogSection certs={certs} />
+    </div>
+  );
+}
+
+// ══════════════════════════════════════
+// MF経費連携ログ
+// ══════════════════════════════════════
+const ACTION_LABELS: Record<MfExpenseIntakeLogEntry['action_taken'], { label: string; color: string; bg: string }> = {
+  acquired_set: { label: '自動反映済み', color: '#16a34a', bg: '#ecfdf5' },
+  needs_review: { label: '要確認', color: '#e74c3c', bg: '#ffeaea' },
+  ignored: { label: '無視', color: '#999', bg: '#f3f4f6' },
+};
+
+function MfExpenseIntakeLogSection({ certs }: { certs: CertificationRecord[] }) {
+  const [searchParams] = useSearchParams();
+  const [logs, setLogs] = useState<MfExpenseIntakeLogEntry[]>([]);
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [resolvingId, setResolvingId] = useState<number | null>(null);
+  const [formUserId, setFormUserId] = useState('');
+  const [formCertId, setFormCertId] = useState('');
+  const [formAcquiredAt, setFormAcquiredAt] = useState(() => new Date().toISOString().slice(0, 10));
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState('');
+
+  const highlightId = Number(searchParams.get('intake')) || null;
+
+  const loadData = useCallback(async () => {
+    try {
+      setLoading(true);
+      const [logData, profileData] = await Promise.all([fetchMfExpenseIntakeLog(), fetchProfiles()]);
+      setLogs(logData);
+      setProfiles(profileData);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { loadData(); }, [loadData]);
+
+  const openResolve = (entry: MfExpenseIntakeLogEntry) => {
+    setResolvingId(entry.id);
+    setFormUserId('');
+    setFormCertId('');
+    setFormAcquiredAt(new Date().toISOString().slice(0, 10));
+    setFeedback('');
+  };
+
+  const handleResolve = async (entry: MfExpenseIntakeLogEntry) => {
+    if (!formUserId || !formCertId) { setFeedback('メンバーと資格を選択してください'); return; }
+    setSaving(true);
+    try {
+      await adminSetUserCertificationAcquired({
+        user_id: formUserId,
+        certification_id: Number(formCertId),
+        acquired_at: formAcquiredAt,
+        mf_application_url: entry.mf_application_url,
+        log_id: entry.id,
+      });
+      setFeedback('反映しました');
+      await loadData();
+      setTimeout(() => setResolvingId(null), 600);
+    } catch (err) {
+      console.error(err);
+      setFeedback('反映に失敗しました');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (loading) return <p style={{ color: '#999', marginTop: 24 }}>MF経費連携ログを読み込み中...</p>;
+
+  return (
+    <div style={{ marginTop: 32, paddingTop: 20, borderTop: '1px solid #eee' }}>
+      <h3 style={{ fontSize: 15, fontWeight: 700, color: DEEP_BLUE, margin: '0 0 4px' }}>MF経費連携ログ</h3>
+      <p style={{ fontSize: 12, color: '#888', margin: '0 0 12px' }}>
+        MF経費の承認完了メールからの自動反映・要確認の記録です(新しい順、最大200件)。
+      </p>
+      {logs.length === 0 ? (
+        <p style={{ fontSize: 13, color: '#aaa' }}>まだ記録がありません。</p>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {logs.map(entry => {
+            const action = ACTION_LABELS[entry.action_taken];
+            const isHighlighted = highlightId === entry.id;
+            return (
+              <div key={entry.id} style={{
+                padding: '10px 12px', background: isHighlighted ? '#eef8ff' : '#fff',
+                borderRadius: 8, border: isHighlighted ? `1px solid ${CYAN}60` : '1px solid #eee',
+              }}>
+                <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <div style={{ flex: 1, minWidth: 200 }}>
+                    <div style={{ fontSize: 11, color: '#aaa' }}>
+                      {new Date(entry.received_at).toLocaleString('ja-JP')}
+                    </div>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: DEEP_BLUE }}>
+                      {entry.raw_subject || '(件名なし)'}
+                    </div>
+                    <div style={{ fontSize: 12, color: '#666', marginTop: 2 }}>
+                      申請者(推定): {entry.parsed?.applicantNameGuess ?? '不明'} / 資格(推定): {entry.parsed?.certificationNameGuess ?? '不明'}
+                    </div>
+                    {entry.mf_application_url && (
+                      <a href={entry.mf_application_url} target="_blank" rel="noopener noreferrer"
+                         style={{ fontSize: 12, color: CYAN }}>
+                        MF経費の申請を開く ↗
+                      </a>
+                    )}
+                  </div>
+                  <span style={{
+                    fontSize: 11, fontWeight: 700, color: action.color, background: action.bg,
+                    padding: '3px 10px', borderRadius: 999, whiteSpace: 'nowrap',
+                  }}>
+                    {action.label}
+                  </span>
+                </div>
+
+                {entry.action_taken === 'needs_review' && (
+                  resolvingId === entry.id ? (
+                    <div style={{ marginTop: 10, padding: '10px 12px', background: '#f8fafc', borderRadius: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <select value={formUserId} onChange={e => setFormUserId(e.target.value)} style={{ ...inputStyle, flex: '1 1 180px' }}>
+                          <option value="">メンバーを選択</option>
+                          {profiles.map(p => <option key={p.id} value={p.id}>{p.display_name}({p.email})</option>)}
+                        </select>
+                        <select value={formCertId} onChange={e => setFormCertId(e.target.value)} style={{ ...inputStyle, flex: '1 1 180px' }}>
+                          <option value="">資格を選択</option>
+                          {certs.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                        </select>
+                        <input type="date" value={formAcquiredAt} onChange={e => setFormAcquiredAt(e.target.value)} style={{ ...inputStyle, flex: '0 1 150px' }} />
+                      </div>
+                      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                        <button onClick={() => handleResolve(entry)} disabled={saving} style={{
+                          padding: '6px 16px', fontSize: 12, fontWeight: 700, color: '#fff',
+                          background: saving ? '#ccc' : `linear-gradient(135deg, ${SEA_GREEN}, ${CYAN})`,
+                          border: 'none', borderRadius: 6, cursor: saving ? 'wait' : 'pointer',
+                        }}>
+                          {saving ? '反映中...' : '反映する'}
+                        </button>
+                        <button onClick={() => setResolvingId(null)} style={{
+                          padding: '6px 14px', fontSize: 12, color: '#666', background: '#f0f0f0',
+                          border: 'none', borderRadius: 6, cursor: 'pointer',
+                        }}>
+                          キャンセル
+                        </button>
+                        {feedback && <span style={{ fontSize: 12, fontWeight: 600, color: feedback.includes('失敗') ? '#e74c3c' : SEA_GREEN }}>{feedback}</span>}
+                      </div>
+                    </div>
+                  ) : (
+                    <button onClick={() => openResolve(entry)} style={{
+                      marginTop: 8, fontSize: 11, color: CYAN, background: `${CYAN}10`, border: `1px solid ${CYAN}30`,
+                      borderRadius: 6, padding: '3px 10px', cursor: 'pointer',
+                    }}>
+                      手動で反映する
+                    </button>
+                  )
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
