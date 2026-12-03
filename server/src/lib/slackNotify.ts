@@ -10,6 +10,12 @@ export async function notifySlackNeedsReview(
     console.warn('SLACK_DX_WEBHOOK_URL not set; skipping Slack notification');
     return;
   }
+  // TODO(一時診断、動作確認後に削除): 値そのものは出さず、形式だけ確認する
+  console.warn(
+    `SLACK_DX_WEBHOOK_URL diagnostic: length=${webhookUrl.length}, ` +
+      `startsWithExpectedPrefix=${webhookUrl.startsWith('https://hooks.slack.com/services/')}, ` +
+      `hasWhitespace=${/\s/.test(webhookUrl)}`,
+  );
   const adminLogUrl = `https://skillcheck.widsley.site/admin/certs?intake=${logId}`;
   const text = [
     ':mag: MF経費連携: 要確認の申請があります',
