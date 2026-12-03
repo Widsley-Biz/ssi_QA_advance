@@ -313,14 +313,6 @@ export default function CertificationPage() {
                     </div>
                     <div style={{ fontSize: 12, color: '#666' }}>
                       この記録はMF経費の承認実績に基づいて自動反映されたため、ご自身での変更はできません。
-                      {isSafeHttpUrl(userCert.mf_application_url) && (
-                        <>
-                          {' '}
-                          <a href={userCert.mf_application_url} target="_blank" rel="noopener noreferrer" style={{ color: CYAN }}>
-                            MF経費の申請を見る ↗
-                          </a>
-                        </>
-                      )}
                     </div>
                   </div>
                 );
