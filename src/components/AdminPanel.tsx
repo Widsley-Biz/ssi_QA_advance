@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, Fragment } from 'react';
 import { Routes, Route, Link, useLocation, useSearchParams, Navigate } from 'react-router-dom';
 import type { Profile, Team, Course, Level, Skill, RoleType } from '../types';
 import { useAuth } from '../context/AuthContext';
@@ -20,13 +20,14 @@ import {
   createCertification,
   updateCertification,
   deleteCertification,
+  fetchUserCertifications,
   fetchMfExpenseIntakeLog,
   adminSetUserCertificationAcquired,
   isInTeam,
   addProfileTeam,
   removeProfileTeam,
 } from '../lib/data';
-import type { Invitation, CertificationRecord, MfExpenseIntakeLogEntry } from '../lib/data';
+import type { Invitation, CertificationRecord, MfExpenseIntakeLogEntry, UserCertification } from '../lib/data';
 import AdminExamReport from './AdminExamReport';
 import AdminExamSchedule from './AdminExamSchedule';
 
@@ -1062,6 +1063,52 @@ const LEVEL_OPTIONS = [
 ];
 const CATEGORY_OPTIONS = ['国家資格', 'QA推奨', 'ベンダー系', 'ベンダーニュートラル系', 'AI系', '社内認定資格'];
 
+/** 資格管理タブ内の各セクションを見た目で分けるカード。 */
+function SectionCard({ children }: { children: React.ReactNode }) {
+  return (
+    <div style={{
+      background: '#fff', borderRadius: 14, border: '1px solid #e5e7eb',
+      padding: '20px 22px', marginBottom: 20, boxShadow: '0 1px 2px rgba(0,0,0,0.03)',
+    }}>
+      {children}
+    </div>
+  );
+}
+
+/** 開閉できて、開いた中身は高さ上限+スクロールにできるセクション。 */
+function CollapsibleSection({
+  title, count, defaultOpen = false, maxHeight, children,
+}: {
+  title: string;
+  count?: number;
+  defaultOpen?: boolean;
+  maxHeight?: number;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div style={{ marginBottom: 10 }}>
+      <button
+        onClick={() => setOpen(o => !o)}
+        style={{
+          display: 'flex', alignItems: 'center', gap: 8, width: '100%',
+          background: '#f8fafc', border: '1px solid #eee', borderRadius: 8,
+          padding: '8px 12px', cursor: 'pointer', textAlign: 'left',
+        }}
+      >
+        <span style={{ fontSize: 11, color: '#999', transform: open ? 'rotate(90deg)' : 'none', transition: 'transform 0.15s' }}>▶</span>
+        <span style={{ fontSize: 14, fontWeight: 700, color: DEEP_BLUE }}>{title}</span>
+        {count !== undefined && <span style={{ fontSize: 12, color: '#999' }}>({count}件)</span>}
+      </button>
+      {open && (
+        <div style={{ marginTop: 8, maxHeight, overflowY: maxHeight ? 'auto' : undefined }}>
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function CertificationManagement() {
   const [certs, setCerts] = useState<CertificationRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1187,30 +1234,40 @@ function CertificationManagement() {
 
   return (
     <div>
-      {/* Header + actions */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          <select value={filterLevel} onChange={e => setFilterLevel(e.target.value)} style={inputStyle}>
-            <option value="">全レベル</option>
-            {LEVEL_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
-          <span style={{ fontSize: 13, color: '#888', alignSelf: 'center' }}>{filteredCerts.length}件</span>
-        </div>
-        <button onClick={openNew} style={{
-          padding: '8px 18px', fontSize: 13, fontWeight: 700, color: '#fff',
-          background: `linear-gradient(135deg, ${SEA_GREEN}, ${CYAN})`,
-          border: 'none', borderRadius: 8, cursor: 'pointer',
-        }}>
-          ＋ 資格を追加
-        </button>
-      </div>
+      {/* MF経費連携ログ(自動反映・要確認の記録)を先頭に */}
+      <MfExpenseIntakeLogSection certs={certs} />
 
-      {/* Edit/New modal */}
-      {(editingCert || isNew) && (
-        <div style={{
-          background: '#f8fafc', borderRadius: 12, padding: '20px 24px', marginBottom: 20,
-          border: `1px solid ${CYAN}30`,
-        }}>
+      {/* メンバーの所持資格ロスター */}
+      <UserCertificationRoster certs={certs} />
+
+      {/* 資格マスタ管理 */}
+      <SectionCard>
+        <h3 style={{ fontSize: 15, fontWeight: 700, color: DEEP_BLUE, margin: '0 0 12px' }}>資格マスタ管理</h3>
+
+        {/* Header + actions */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <select value={filterLevel} onChange={e => setFilterLevel(e.target.value)} style={inputStyle}>
+              <option value="">全レベル</option>
+              {LEVEL_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+            <span style={{ fontSize: 13, color: '#888', alignSelf: 'center' }}>{filteredCerts.length}件</span>
+          </div>
+          <button onClick={openNew} style={{
+            padding: '8px 18px', fontSize: 13, fontWeight: 700, color: '#fff',
+            background: `linear-gradient(135deg, ${SEA_GREEN}, ${CYAN})`,
+            border: 'none', borderRadius: 8, cursor: 'pointer',
+          }}>
+            ＋ 資格を追加
+          </button>
+        </div>
+
+        {/* Edit/New modal */}
+        {(editingCert || isNew) && (
+          <div style={{
+            background: '#f8fafc', borderRadius: 12, padding: '20px 24px', marginBottom: 20,
+            border: `1px solid ${CYAN}30`,
+          }}>
           <h3 style={{ fontSize: 15, fontWeight: 700, color: DEEP_BLUE, margin: '0 0 12px' }}>
             {isNew ? '新規資格' : `編集: ${editingCert?.name}`}
           </h3>
@@ -1292,43 +1349,119 @@ function CertificationManagement() {
             {feedback && <span style={{ fontSize: 13, fontWeight: 600, color: feedback.includes('失敗') ? '#e74c3c' : SEA_GREEN }}>{feedback}</span>}
           </div>
         </div>
-      )}
+        )}
 
-      {/* Cert list grouped by level */}
-      {grouped.map(g => (
-        <div key={g.value} style={{ marginBottom: 16 }}>
-          <h4 style={{ fontSize: 14, fontWeight: 700, color: DEEP_BLUE, margin: '0 0 8px' }}>{g.label}（{g.certs.length}件）</h4>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {g.certs.map(cert => (
-              <div key={cert.id} style={{
-                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                padding: '8px 12px', background: '#fff', borderRadius: 8, border: '1px solid #eee', gap: 8,
-              }}>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 13, fontWeight: 600, color: DEEP_BLUE }}>{cert.name}</div>
-                  <div style={{ fontSize: 11, color: '#999' }}>
-                    {cert.category}
-                    {cert.description && ` — ${cert.description.slice(0, 40)}${cert.description.length > 40 ? '...' : ''}`}
+        {/* Cert list, collapsible per level */}
+        {grouped.map(g => (
+          <CollapsibleSection key={g.value} title={g.label} count={g.certs.length} maxHeight={360}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {g.certs.map(cert => (
+                <div key={cert.id} style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                  padding: '8px 12px', background: '#fff', borderRadius: 8, border: '1px solid #eee', gap: 8,
+                }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: DEEP_BLUE }}>{cert.name}</div>
+                    <div style={{ fontSize: 11, color: '#999' }}>
+                      {cert.category}
+                      {cert.description && ` — ${cert.description.slice(0, 40)}${cert.description.length > 40 ? '...' : ''}`}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                    <button onClick={() => openEdit(cert)} style={{
+                      fontSize: 11, color: CYAN, background: `${CYAN}10`, border: `1px solid ${CYAN}30`,
+                      borderRadius: 6, padding: '3px 10px', cursor: 'pointer',
+                    }}>編集</button>
+                    <button onClick={() => handleDelete(cert)} style={{
+                      fontSize: 11, color: '#e74c3c', background: '#ffeaea', border: '1px solid #f5c6cb',
+                      borderRadius: 6, padding: '3px 10px', cursor: 'pointer',
+                    }}>削除</button>
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                  <button onClick={() => openEdit(cert)} style={{
-                    fontSize: 11, color: CYAN, background: `${CYAN}10`, border: `1px solid ${CYAN}30`,
-                    borderRadius: 6, padding: '3px 10px', cursor: 'pointer',
-                  }}>編集</button>
-                  <button onClick={() => handleDelete(cert)} style={{
-                    fontSize: 11, color: '#e74c3c', background: '#ffeaea', border: '1px solid #f5c6cb',
-                    borderRadius: 6, padding: '3px 10px', cursor: 'pointer',
-                  }}>削除</button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      ))}
-
-      <MfExpenseIntakeLogSection certs={certs} />
+              ))}
+            </div>
+          </CollapsibleSection>
+        ))}
+      </SectionCard>
     </div>
+  );
+}
+
+// ══════════════════════════════════════
+// メンバーの所持資格ロスター
+// ══════════════════════════════════════
+const SOURCE_LABELS: Record<string, string> = {
+  'system:mf-expense': 'MF経費(自動)',
+};
+
+function UserCertificationRoster({ certs }: { certs: CertificationRecord[] }) {
+  const [rows, setRows] = useState<UserCertification[]>([]);
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        setLoading(true);
+        const [ucData, profileData] = await Promise.all([fetchUserCertifications(), fetchProfiles()]);
+        setRows(ucData.filter(r => r.status === 'acquired'));
+        setProfiles(profileData);
+      } catch (err) {
+        console.error(err);
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, []);
+
+  const profileName = (id: string) => profiles.find(p => p.id === id)?.display_name ?? id;
+  const certName = (id: number) => certs.find(c => c.id === id)?.name ?? `#${id}`;
+  const sourceLabel = (confirmedBy: string | null) => {
+    if (!confirmedBy) return '自己申告';
+    if (confirmedBy in SOURCE_LABELS) return SOURCE_LABELS[confirmedBy];
+    return `管理者確定(${profileName(confirmedBy)})`;
+  };
+
+  return (
+    <SectionCard>
+      <h3 style={{ fontSize: 15, fontWeight: 700, color: DEEP_BLUE, margin: '0 0 4px' }}>メンバーの所持資格一覧</h3>
+      <p style={{ fontSize: 12, color: '#888', margin: '0 0 12px' }}>
+        取得済み(acquired)の資格のみを表示します。MF経費連携で自動反映されたものと、自己申告・管理者確定のものが混在します。
+      </p>
+      {loading ? (
+        <p style={{ color: '#999' }}>読み込み中...</p>
+      ) : rows.length === 0 ? (
+        <p style={{ fontSize: 13, color: '#aaa' }}>まだ記録がありません。</p>
+      ) : (
+        <CollapsibleSection title="所持資格一覧" count={rows.length} defaultOpen maxHeight={360}>
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <thead>
+                <tr>
+                  <th style={thSt}>メンバー</th>
+                  <th style={thSt}>資格</th>
+                  <th style={thSt}>取得日</th>
+                  <th style={thSt}>確定元</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows
+                  .slice()
+                  .sort((a, b) => (b.acquired_at ?? '').localeCompare(a.acquired_at ?? ''))
+                  .map(r => (
+                    <tr key={r.id}>
+                      <td style={tdSt}>{profileName(r.user_id)}</td>
+                      <td style={tdSt}>{certName(r.certification_id)}</td>
+                      <td style={tdSt}>{r.acquired_at ? new Date(r.acquired_at).toLocaleDateString('ja-JP') : '—'}</td>
+                      <td style={tdSt}>{sourceLabel(r.confirmed_by)}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        </CollapsibleSection>
+      )}
+    </SectionCard>
   );
 }
 
@@ -1336,8 +1469,8 @@ function CertificationManagement() {
 // MF経費連携ログ
 // ══════════════════════════════════════
 const ACTION_LABELS: Record<MfExpenseIntakeLogEntry['action_taken'], { label: string; color: string; bg: string }> = {
-  acquired_set: { label: '自動反映済み', color: '#16a34a', bg: '#ecfdf5' },
-  needs_review: { label: '要確認', color: '#e74c3c', bg: '#ffeaea' },
+  acquired_set: { label: '反映済み', color: '#16a34a', bg: '#ecfdf5' },
+  needs_review: { label: '未反映(要確認)', color: '#e74c3c', bg: '#ffeaea' },
   ignored: { label: '無視', color: '#999', bg: '#f3f4f6' },
 };
 
@@ -1370,6 +1503,12 @@ function MfExpenseIntakeLogSection({ certs }: { certs: CertificationRecord[] }) 
 
   useEffect(() => { loadData(); }, [loadData]);
 
+  useEffect(() => {
+    if (!highlightId || logs.length === 0) return;
+    const el = document.getElementById(`mf-log-row-${highlightId}`);
+    el?.scrollIntoView({ block: 'center' });
+  }, [highlightId, logs]);
+
   const openResolve = (entry: MfExpenseIntakeLogEntry) => {
     setResolvingId(entry.id);
     setFormUserId('');
@@ -1400,98 +1539,119 @@ function MfExpenseIntakeLogSection({ certs }: { certs: CertificationRecord[] }) 
     }
   };
 
-  if (loading) return <p style={{ color: '#999', marginTop: 24 }}>MF経費連携ログを読み込み中...</p>;
-
   return (
-    <div style={{ marginTop: 32, paddingTop: 20, borderTop: '1px solid #eee' }}>
+    <SectionCard>
       <h3 style={{ fontSize: 15, fontWeight: 700, color: DEEP_BLUE, margin: '0 0 4px' }}>MF経費連携ログ</h3>
       <p style={{ fontSize: 12, color: '#888', margin: '0 0 12px' }}>
-        MF経費の承認完了メールからの自動反映・要確認の記録です(新しい順、最大200件)。
+        MF経費で承認済みの資格受験料申請をAPIで定期取得した記録です(新しい順、最大200件)。
+        申請者・資格名はMF経費の承認済みデータそのものです。「未反映」はSkillCheck側の
+        メンバー・資格と機械的に一意に特定できなかったもので、手動で反映できます。
       </p>
-      {logs.length === 0 ? (
+      {loading ? (
+        <p style={{ color: '#999' }}>読み込み中...</p>
+      ) : logs.length === 0 ? (
         <p style={{ fontSize: 13, color: '#aaa' }}>まだ記録がありません。</p>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {logs.map(entry => {
-            const action = ACTION_LABELS[entry.action_taken];
-            const isHighlighted = highlightId === entry.id;
-            return (
-              <div key={entry.id} style={{
-                padding: '10px 12px', background: isHighlighted ? '#eef8ff' : '#fff',
-                borderRadius: 8, border: isHighlighted ? `1px solid ${CYAN}60` : '1px solid #eee',
-              }}>
-                <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                  <div style={{ flex: 1, minWidth: 200 }}>
-                    <div style={{ fontSize: 11, color: '#aaa' }}>
-                      {new Date(entry.received_at).toLocaleString('ja-JP')}
-                    </div>
-                    <div style={{ fontSize: 13, fontWeight: 600, color: DEEP_BLUE }}>
-                      {entry.raw_subject || '(件名なし)'}
-                    </div>
-                    <div style={{ fontSize: 12, color: '#666', marginTop: 2 }}>
-                      申請者(推定): {entry.parsed?.applicantNameGuess ?? '不明'} / 資格(推定): {entry.parsed?.certificationNameGuess ?? '不明'}
-                    </div>
-                    {entry.mf_application_url && (
-                      <a href={entry.mf_application_url} target="_blank" rel="noopener noreferrer"
-                         style={{ fontSize: 12, color: CYAN }}>
-                        MF経費の申請を開く ↗
-                      </a>
-                    )}
-                  </div>
-                  <span style={{
-                    fontSize: 11, fontWeight: 700, color: action.color, background: action.bg,
-                    padding: '3px 10px', borderRadius: 999, whiteSpace: 'nowrap',
-                  }}>
-                    {action.label}
-                  </span>
-                </div>
-
-                {entry.action_taken === 'needs_review' && (
-                  resolvingId === entry.id ? (
-                    <div style={{ marginTop: 10, padding: '10px 12px', background: '#f8fafc', borderRadius: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                        <select value={formUserId} onChange={e => setFormUserId(e.target.value)} style={{ ...inputStyle, flex: '1 1 180px' }}>
-                          <option value="">メンバーを選択</option>
-                          {profiles.map(p => <option key={p.id} value={p.id}>{p.display_name}({p.email})</option>)}
-                        </select>
-                        <select value={formCertId} onChange={e => setFormCertId(e.target.value)} style={{ ...inputStyle, flex: '1 1 180px' }}>
-                          <option value="">資格を選択</option>
-                          {certs.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-                        </select>
-                        <input type="date" value={formAcquiredAt} onChange={e => setFormAcquiredAt(e.target.value)} style={{ ...inputStyle, flex: '0 1 150px' }} />
-                      </div>
-                      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                        <button onClick={() => handleResolve(entry)} disabled={saving} style={{
-                          padding: '6px 16px', fontSize: 12, fontWeight: 700, color: '#fff',
-                          background: saving ? '#ccc' : `linear-gradient(135deg, ${SEA_GREEN}, ${CYAN})`,
-                          border: 'none', borderRadius: 6, cursor: saving ? 'wait' : 'pointer',
-                        }}>
-                          {saving ? '反映中...' : '反映する'}
-                        </button>
-                        <button onClick={() => setResolvingId(null)} style={{
-                          padding: '6px 14px', fontSize: 12, color: '#666', background: '#f0f0f0',
-                          border: 'none', borderRadius: 6, cursor: 'pointer',
-                        }}>
-                          キャンセル
-                        </button>
-                        {feedback && <span style={{ fontSize: 12, fontWeight: 600, color: feedback.includes('失敗') ? '#e74c3c' : SEA_GREEN }}>{feedback}</span>}
-                      </div>
-                    </div>
-                  ) : (
-                    <button onClick={() => openResolve(entry)} style={{
-                      marginTop: 8, fontSize: 11, color: CYAN, background: `${CYAN}10`, border: `1px solid ${CYAN}30`,
-                      borderRadius: 6, padding: '3px 10px', cursor: 'pointer',
-                    }}>
-                      手動で反映する
-                    </button>
-                  )
-                )}
-              </div>
-            );
-          })}
-        </div>
+        <CollapsibleSection title="連携ログ" count={logs.length} defaultOpen={highlightId !== null} maxHeight={480}>
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <thead>
+                <tr>
+                  <th style={thSt}>申請日</th>
+                  <th style={thSt}>申請者</th>
+                  <th style={thSt}>資格(申請時の入力)</th>
+                  <th style={thSt}>リンク</th>
+                  <th style={thSt}>状態</th>
+                </tr>
+              </thead>
+              <tbody>
+                {logs.map(entry => {
+                  const action = ACTION_LABELS[entry.action_taken];
+                  const isHighlighted = highlightId === entry.id;
+                  const submittedAt = entry.parsed?.submittedAt;
+                  return (
+                    <Fragment key={entry.id}>
+                      <tr id={`mf-log-row-${entry.id}`} style={{ background: isHighlighted ? '#eef8ff' : undefined }}>
+                        <td style={tdSt}>{submittedAt ? new Date(submittedAt).toLocaleDateString('ja-JP') : new Date(entry.received_at).toLocaleDateString('ja-JP')}</td>
+                        <td style={tdSt}>{entry.matched_user_name ?? entry.parsed?.applicantNameGuess ?? '不明'}</td>
+                        <td style={tdSt}>{entry.matched_certification_name ?? entry.parsed?.certificationNameGuess ?? '(未入力)'}</td>
+                        <td style={tdSt}>
+                          {entry.mf_application_url && (
+                            <a href={entry.mf_application_url} target="_blank" rel="noopener noreferrer" style={{ color: CYAN }}>
+                              開く ↗
+                            </a>
+                          )}
+                        </td>
+                        <td style={tdSt}>
+                          <span style={{
+                            fontSize: 11, fontWeight: 700, color: action.color, background: action.bg,
+                            padding: '3px 10px', borderRadius: 999, whiteSpace: 'nowrap',
+                          }}>
+                            {action.label}
+                          </span>
+                          {entry.action_taken === 'needs_review' && (
+                            resolvingId === entry.id ? null : (
+                              <button onClick={() => openResolve(entry)} style={{
+                                marginLeft: 8, fontSize: 11, color: CYAN, background: `${CYAN}10`, border: `1px solid ${CYAN}30`,
+                                borderRadius: 6, padding: '3px 10px', cursor: 'pointer',
+                              }}>
+                                手動で反映する
+                              </button>
+                            )
+                          )}
+                        </td>
+                      </tr>
+                      {entry.action_taken === 'needs_review' && entry.parsed?.reviewReason && resolvingId !== entry.id && (
+                        <tr>
+                          <td colSpan={5} style={{ ...tdSt, color: '#e74c3c', fontSize: 11, paddingTop: 0 }}>
+                            理由: {entry.parsed.reviewReason}
+                          </td>
+                        </tr>
+                      )}
+                      {entry.action_taken === 'needs_review' && resolvingId === entry.id && (
+                        <tr>
+                          <td colSpan={5} style={{ padding: '10px 12px', background: '#f8fafc' }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                                <select value={formUserId} onChange={e => setFormUserId(e.target.value)} style={{ ...inputStyle, flex: '1 1 180px' }}>
+                                  <option value="">メンバーを選択</option>
+                                  {profiles.map(p => <option key={p.id} value={p.id}>{p.display_name}({p.email})</option>)}
+                                </select>
+                                <select value={formCertId} onChange={e => setFormCertId(e.target.value)} style={{ ...inputStyle, flex: '1 1 180px' }}>
+                                  <option value="">資格を選択</option>
+                                  {certs.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                                </select>
+                                <input type="date" value={formAcquiredAt} onChange={e => setFormAcquiredAt(e.target.value)} style={{ ...inputStyle, flex: '0 1 150px' }} />
+                              </div>
+                              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                                <button onClick={() => handleResolve(entry)} disabled={saving} style={{
+                                  padding: '6px 16px', fontSize: 12, fontWeight: 700, color: '#fff',
+                                  background: saving ? '#ccc' : `linear-gradient(135deg, ${SEA_GREEN}, ${CYAN})`,
+                                  border: 'none', borderRadius: 6, cursor: saving ? 'wait' : 'pointer',
+                                }}>
+                                  {saving ? '反映中...' : '反映する'}
+                                </button>
+                                <button onClick={() => setResolvingId(null)} style={{
+                                  padding: '6px 14px', fontSize: 12, color: '#666', background: '#f0f0f0',
+                                  border: 'none', borderRadius: 6, cursor: 'pointer',
+                                }}>
+                                  キャンセル
+                                </button>
+                                {feedback && <span style={{ fontSize: 12, fontWeight: 600, color: feedback.includes('失敗') ? '#e74c3c' : SEA_GREEN }}>{feedback}</span>}
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </CollapsibleSection>
       )}
-    </div>
+    </SectionCard>
   );
 }
 
