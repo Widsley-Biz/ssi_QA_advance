@@ -1387,6 +1387,7 @@ function MfExpenseIntakeLogSection({ certs }: { certs: CertificationRecord[] }) 
         certification_id: Number(formCertId),
         acquired_at: formAcquiredAt,
         mf_application_url: entry.mf_application_url,
+        log_id: entry.id,
       });
       setFeedback('反映しました');
       await loadData();

@@ -426,6 +426,7 @@ export async function adminSetUserCertificationAcquired(payload: {
   certification_id: number;
   acquired_at?: string;
   mf_application_url?: string | null;
+  log_id?: number;
 }): Promise<void> {
   if (isApiMode()) {
     await api('/admin/user_certifications', { method: 'PUT', body: JSON.stringify(payload) });
