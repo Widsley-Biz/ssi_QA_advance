@@ -1619,7 +1619,7 @@ function MfExpenseIntakeLogSection({ certs }: { certs: CertificationRecord[] }) 
                                 </select>
                                 <select value={formCertId} onChange={e => setFormCertId(e.target.value)} style={{ ...inputStyle, flex: '1 1 180px' }}>
                                   <option value="">資格を選択</option>
-                                  {certs.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                                  {certs.filter(c => c.active).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                                 </select>
                                 <input type="date" value={formAcquiredAt} onChange={e => setFormAcquiredAt(e.target.value)} style={{ ...inputStyle, flex: '0 1 150px' }} />
                               </div>
