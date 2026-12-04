@@ -136,15 +136,26 @@ function formatMfDateTime(date: Date): string {
  * approved_atで直近(デフォルト60日)に絞ることで、申請数が増えてもページ数を
  * 低く抑える(万一ページ上限に達しても、重複排除があるため取りこぼしは次回以降の
  * ウィンドウで拾える)。
+ *
+ * レベル別4フォーム化(2026-12-04)に伴い、対象フォームは複数になりうるため
+ * MF_CERT_EXPENSE_REPORT_TYPE_IDS をカンマ区切りで複数指定する
+ * (旧単数形 MF_CERT_EXPENSE_REPORT_TYPE_ID が設定されていればそれも含める)。
  */
 export async function fetchApprovedCertificationReports(
   accessToken: string,
   lookbackDays = 60,
 ): Promise<MfGeneralReport[]> {
   const officeId = process.env.MF_OFFICE_ID;
-  const reportTypeId = process.env.MF_CERT_EXPENSE_REPORT_TYPE_ID;
-  if (!officeId || !reportTypeId) {
-    throw new Error('MF_OFFICE_ID / MF_CERT_EXPENSE_REPORT_TYPE_ID が未設定です');
+  const reportTypeIds = new Set(
+    [
+      ...(process.env.MF_CERT_EXPENSE_REPORT_TYPE_IDS?.split(',') ?? []),
+      ...(process.env.MF_CERT_EXPENSE_REPORT_TYPE_ID ? [process.env.MF_CERT_EXPENSE_REPORT_TYPE_ID] : []),
+    ]
+      .map(id => id.trim())
+      .filter(Boolean),
+  );
+  if (!officeId || reportTypeIds.size === 0) {
+    throw new Error('MF_OFFICE_ID / MF_CERT_EXPENSE_REPORT_TYPE_IDS が未設定です');
   }
 
   const from = formatMfDateTime(new Date(Date.now() - lookbackDays * 24 * 60 * 60 * 1000));
@@ -155,7 +166,7 @@ export async function fetchApprovedCertificationReports(
   for (let i = 0; path && i < 20; i++) {
     const page: MfGeneralReportsPage = await mfApiGet(accessToken, path);
     for (const r of page.general_reports) {
-      if (r.ex_report_type_id === reportTypeId && r.status === 'approved') {
+      if (reportTypeIds.has(r.ex_report_type_id) && r.status === 'approved') {
         results.push(r);
       }
     }
