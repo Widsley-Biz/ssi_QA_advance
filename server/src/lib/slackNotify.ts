@@ -46,15 +46,20 @@ export async function notifySlackNeedsReview(
 
 /** MF経費連携で自動反映できた申請を #dx推進室 に通知する(青帯)。 */
 export async function notifySlackAutoReflected(
+  logId: number,
   applicantName: string,
   certificationName: string,
   acquiredAt: string | null,
+  mfApplicationUrl: string | null,
 ): Promise<void> {
+  const adminLogUrl = `https://skillcheck.widsley.site/admin/certs?intake=${logId}`;
   const text = [
     ':large_blue_circle: MF経費連携: 自動反映しました',
     `申請者: ${applicantName}`,
     `資格: ${certificationName}`,
     `取得日: ${acquiredAt ?? '未設定'}`,
+    ...(mfApplicationUrl ? [`MF経費の申請: ${mfApplicationUrl}`] : []),
+    `管理画面で確認: ${adminLogUrl}`,
   ].join('\n');
   await postSlackAttachment(COLOR_INFO, text);
 }

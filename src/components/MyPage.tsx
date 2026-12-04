@@ -146,6 +146,27 @@ export default function MyPage() {
       .filter(g => g.certs.length > 0);
   }
 
+  /** 取得日・確定元も一緒に表示したいので、所持資格一覧だけはcert本体に加えucも保持する */
+  function groupAcquiredByLevel(ucList: UserCertification[]) {
+    return levelOrder
+      .map(lvKey => {
+        const entries = ucList
+          .map(uc => {
+            const cert = getCertById(uc.certification_id);
+            return cert && cert.level === lvKey ? { cert, uc } : null;
+          })
+          .filter((e): e is { cert: CertificationRecord; uc: UserCertification } => !!e);
+        return { levelKey: lvKey, label: levelLabelMap[lvKey] ?? lvKey, color: levelColors[levelLabelMap[lvKey] ?? ''] ?? '#666', entries };
+      })
+      .filter(g => g.entries.length > 0);
+  }
+
+  function acquiredSourceLabel(confirmedBy: string | null): string {
+    if (!confirmedBy) return '自己申告';
+    if (confirmedBy === 'system:mf-expense') return 'MF経費連携で自動反映';
+    return '管理者確定';
+  }
+
   const handleStatusChange = async (certId: number, newStatus: string) => {
     if (!user) return;
     await upsertUserCertification(user.id, certId, newStatus);
@@ -364,17 +385,21 @@ export default function MyPage() {
         {acquiredCerts.length === 0 ? (
           <p style={{ fontSize: 13, color: '#999' }}>まだ取得した資格はありません</p>
         ) : (
-          groupByLevel(acquiredCerts).map(g => (
+          groupAcquiredByLevel(acquiredCerts).map(g => (
             <div key={g.levelKey} style={{ marginBottom: 12 }}>
               <div style={{ fontSize: 12, fontWeight: 700, color: g.color, marginBottom: 6 }}>{g.label}</div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, paddingLeft: 8 }}>
-                {g.certs.map(cert => (
+                {g.entries.map(({ cert, uc }) => (
                   <div key={cert.id} style={{
                     padding: '8px 14px', borderRadius: 10,
                     background: '#ecfdf5', border: `1px solid ${SEA_GREEN}40`,
                     color: DEEP_BLUE, fontSize: 13, fontWeight: 600,
                   }}>
                     {cert.name}
+                    <div style={{ fontSize: 11, fontWeight: 400, color: '#888', marginTop: 2 }}>
+                      {uc.acquired_at ? `取得日: ${new Date(uc.acquired_at).toLocaleDateString('ja-JP')}` : '取得日未設定'}
+                      {' / '}{acquiredSourceLabel(uc.confirmed_by)}
+                    </div>
                   </div>
                 ))}
               </div>

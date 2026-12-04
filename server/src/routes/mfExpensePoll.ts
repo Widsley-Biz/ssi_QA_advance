@@ -170,7 +170,7 @@ mfExpensePollRouter.post('/integrations/mf-expense-poll', async (req, res) => {
           if (outcome === 'needs_review') {
             await notifySlackNeedsReview(logId, report.title, applicantName, certNameInput, reviewReason);
           } else if (applicantName && certNameInput) {
-            await notifySlackAutoReflected(applicantName, certNameInput, acquiredAt);
+            await notifySlackAutoReflected(logId, applicantName, certNameInput, acquiredAt, mfApplicationUrl);
           }
         } catch (err) {
           // Slack通知の失敗で本処理(ログ記録・反映)まで失敗扱いにしない

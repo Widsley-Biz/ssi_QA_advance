@@ -1398,6 +1398,7 @@ function UserCertificationRoster({ certs }: { certs: CertificationRecord[] }) {
   const [rows, setRows] = useState<UserCertification[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [loading, setLoading] = useState(true);
+  const [groupBy, setGroupBy] = useState<'user' | 'cert'>('user');
 
   useEffect(() => {
     (async () => {
@@ -1422,6 +1423,27 @@ function UserCertificationRoster({ certs }: { certs: CertificationRecord[] }) {
     return `管理者確定(${profileName(confirmedBy)})`;
   };
 
+  const sortedRows = rows.slice().sort((a, b) => (b.acquired_at ?? '').localeCompare(a.acquired_at ?? ''));
+
+  // ユーザー別: userごとに保持資格一覧をまとめる(資格保持内容を人単位で見たい)
+  const byUser = Object.values(
+    sortedRows.reduce<Record<string, { key: string; label: string; rows: UserCertification[] }>>((acc, r) => {
+      (acc[r.user_id] ??= { key: r.user_id, label: profileName(r.user_id), rows: [] }).rows.push(r);
+      return acc;
+    }, {}),
+  ).sort((a, b) => a.label.localeCompare(b.label, 'ja'));
+
+  // 資格別: 資格ごとに保持者一覧をまとめる(資格保持者を資格単位で見たい)
+  const byCert = Object.values(
+    sortedRows.reduce<Record<string, { key: string; label: string; rows: UserCertification[] }>>((acc, r) => {
+      const key = String(r.certification_id);
+      (acc[key] ??= { key, label: certName(r.certification_id), rows: [] }).rows.push(r);
+      return acc;
+    }, {}),
+  ).sort((a, b) => a.label.localeCompare(b.label, 'ja'));
+
+  const groups = groupBy === 'user' ? byUser : byCert;
+
   return (
     <SectionCard>
       <h3 style={{ fontSize: 15, fontWeight: 700, color: DEEP_BLUE, margin: '0 0 4px' }}>メンバーの所持資格一覧</h3>
@@ -1433,33 +1455,61 @@ function UserCertificationRoster({ certs }: { certs: CertificationRecord[] }) {
       ) : rows.length === 0 ? (
         <p style={{ fontSize: 13, color: '#aaa' }}>まだ記録がありません。</p>
       ) : (
-        <CollapsibleSection title="所持資格一覧" count={rows.length} defaultOpen maxHeight={360}>
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-              <thead>
-                <tr>
-                  <th style={thSt}>メンバー</th>
-                  <th style={thSt}>資格</th>
-                  <th style={thSt}>取得日</th>
-                  <th style={thSt}>確定元</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows
-                  .slice()
-                  .sort((a, b) => (b.acquired_at ?? '').localeCompare(a.acquired_at ?? ''))
-                  .map(r => (
-                    <tr key={r.id}>
-                      <td style={tdSt}>{profileName(r.user_id)}</td>
-                      <td style={tdSt}>{certName(r.certification_id)}</td>
-                      <td style={tdSt}>{r.acquired_at ? new Date(r.acquired_at).toLocaleDateString('ja-JP') : '—'}</td>
-                      <td style={tdSt}>{sourceLabel(r.confirmed_by)}</td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
+        <>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+            {([
+              { key: 'user', label: 'ユーザー別(資格保持内容)' },
+              { key: 'cert', label: '資格別(資格保持者)' },
+            ] as const).map(opt => (
+              <button
+                key={opt.key}
+                onClick={() => setGroupBy(opt.key)}
+                style={{
+                  padding: '5px 14px', fontSize: 12, fontWeight: 700, borderRadius: 999, cursor: 'pointer',
+                  border: groupBy === opt.key ? 'none' : '1px solid #ddd',
+                  background: groupBy === opt.key ? CYAN : '#fff',
+                  color: groupBy === opt.key ? '#fff' : '#666',
+                }}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
-        </CollapsibleSection>
+          <CollapsibleSection
+            title={groupBy === 'user' ? 'ユーザー別 所持資格' : '資格別 保持者'}
+            count={rows.length}
+            defaultOpen
+            maxHeight={420}
+          >
+            {groups.map(g => (
+              <div key={g.key} style={{ marginBottom: 14 }}>
+                <div style={{ fontSize: 13, fontWeight: 700, color: DEEP_BLUE, marginBottom: 4 }}>
+                  {g.label} <span style={{ fontSize: 11, fontWeight: 400, color: '#aaa' }}>({g.rows.length}件)</span>
+                </div>
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                    <thead>
+                      <tr>
+                        <th style={thSt}>{groupBy === 'user' ? '資格' : 'メンバー'}</th>
+                        <th style={thSt}>取得日</th>
+                        <th style={thSt}>確定元</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {g.rows.map(r => (
+                        <tr key={r.id}>
+                          <td style={tdSt}>{groupBy === 'user' ? certName(r.certification_id) : profileName(r.user_id)}</td>
+                          <td style={tdSt}>{r.acquired_at ? new Date(r.acquired_at).toLocaleDateString('ja-JP') : '—'}</td>
+                          <td style={tdSt}>{sourceLabel(r.confirmed_by)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ))}
+          </CollapsibleSection>
+        </>
       )}
     </SectionCard>
   );
